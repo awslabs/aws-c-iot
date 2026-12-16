@@ -92,8 +92,21 @@ static int s_iot_st_encode_stream_id(int32_t data, struct aws_byte_buf *buffer) 
     return s_iot_st_encode_varint(AWS_SECURE_TUNNEL_FN_STREAM_ID, AWS_SECURE_TUNNEL_PBWT_VARINT, data, buffer);
 }
 
+static int s_iot_st_encode_varint_unsigned(
+    const uint8_t field_number,
+    const uint8_t wire_type,
+    const uint32_t value,
+    struct aws_byte_buf *buffer) {
+    const uint8_t field_and_wire_type = (field_number << AWS_IOT_ST_FIELD_NUMBER_SHIFT) + wire_type;
+    AWS_RETURN_ERROR_IF2(
+        aws_byte_buf_append_byte_dynamic_secure(buffer, field_and_wire_type) == AWS_OP_SUCCESS, AWS_OP_ERR);
+    return s_iot_st_encode_varint_uint32_t(buffer, value);
+}
+
 static int s_iot_st_encode_connection_id(uint32_t data, struct aws_byte_buf *buffer) {
-    return s_iot_st_encode_varint(AWS_SECURE_TUNNEL_FN_CONNECTION_ID, AWS_SECURE_TUNNEL_PBWT_VARINT, data, buffer);
+    /* connection_id is a uint32 in the protocol; it must not go through the signed int32 encoder. */
+    return s_iot_st_encode_varint_unsigned(
+        AWS_SECURE_TUNNEL_FN_CONNECTION_ID, AWS_SECURE_TUNNEL_PBWT_VARINT, data, buffer);
 }
 
 static int s_iot_st_encode_ignorable(int32_t data, struct aws_byte_buf *buffer) {
@@ -119,19 +132,21 @@ static int s_iot_st_encode_service_ids(const struct aws_byte_cursor *service_id,
         AWS_SECURE_TUNNEL_FN_AVAILABLE_SERVICE_IDS, AWS_SECURE_TUNNEL_PBWT_LENGTH_DELIMITED, service_id, buffer);
 }
 
-static int s_iot_st_get_varint_size(size_t value, size_t *encode_size) {
-    if (value > AWS_IOT_ST_MAXIMUM_VARINT) {
-        return aws_raise_error(AWS_ERROR_INVALID_ARGUMENT);
-    }
-
+/*
+ * Every field this is called for is a 32-bit varint, so the encoding is 1 to 5 bytes. The result is only the initial
+ * capacity of the serialization buffer.
+ */
+static int s_iot_st_get_varint_size(uint32_t value, size_t *encode_size) {
     if (value < AWS_IOT_ST_MAXIMUM_1_BYTE_VARINT_VALUE) {
         *encode_size = 1;
     } else if (value < AWS_IOT_ST_MAXIMUM_2_BYTE_VARINT_VALUE) {
         *encode_size = 2;
     } else if (value < AWS_IOT_ST_MAXIMUM_3_BYTE_VARINT_VALUE) {
         *encode_size = 3;
-    } else {
+    } else if (value < AWS_IOT_ST_MAXIMUM_4_BYTE_VARINT_VALUE) {
         *encode_size = 4;
+    } else {
+        *encode_size = 5;
     }
 
     return AWS_OP_SUCCESS;
@@ -151,7 +166,7 @@ static int s_iot_st_compute_message_length(
     if (message->stream_id != 0) {
         /*
          * 1 byte stream_id key
-         * 1-4 byte stream_id varint
+         * 1-5 byte stream_id varint
          */
         size_t stream_id_length = 0;
 
@@ -165,7 +180,7 @@ static int s_iot_st_compute_message_length(
     if (message->connection_id != 0) {
         /*
          * 1 byte connection_id key
-         * 1-4 byte connection_id varint
+         * 1-5 byte connection_id varint
          */
 
         size_t connection_id_length = 0;
