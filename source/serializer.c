@@ -386,9 +386,7 @@ static int s_iot_st_decode_varint_uint32_t(struct aws_byte_cursor *cursor, uint3
     // Continue while the first bit is one
     // 0x80 == b10000000
     uint32_t castPtrValue;
-    while (cursor->len > 0 && (*cursor->ptr & 0x80)) {
-        // A uint32_t varint is at most 5 bytes
-        AWS_RETURN_ERROR_IF2(bits < 28, AWS_ERROR_IOTDEVICE_SECURE_TUNNELING_DECODE_FAILURE);
+    while ((*cursor->ptr & 0x80)) {
         castPtrValue = *cursor->ptr;
         // Zero out the first bit
         // 0x7F == b01111111
@@ -397,8 +395,6 @@ static int s_iot_st_decode_varint_uint32_t(struct aws_byte_cursor *cursor, uint3
             aws_byte_cursor_advance(cursor, 1).ptr != NULL, AWS_ERROR_IOTDEVICE_SECURE_TUNNELING_DECODE_FAILURE);
         bits += 7;
     }
-    // Fail if the input ended before the last varint byte
-    AWS_RETURN_ERROR_IF2(cursor->len > 0, AWS_ERROR_IOTDEVICE_SECURE_TUNNELING_DECODE_FAILURE);
     castPtrValue = *cursor->ptr;
     AWS_RETURN_ERROR_IF2(
         aws_byte_cursor_advance(cursor, 1).ptr != NULL, AWS_ERROR_IOTDEVICE_SECURE_TUNNELING_DECODE_FAILURE);
