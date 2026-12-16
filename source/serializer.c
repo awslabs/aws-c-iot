@@ -132,10 +132,7 @@ static int s_iot_st_encode_service_ids(const struct aws_byte_cursor *service_id,
         AWS_SECURE_TUNNEL_FN_AVAILABLE_SERVICE_IDS, AWS_SECURE_TUNNEL_PBWT_LENGTH_DELIMITED, service_id, buffer);
 }
 
-/*
- * Every field this is called for is a 32-bit varint, so the encoding is 1 to 5 bytes. The result is only the initial
- * capacity of the serialization buffer.
- */
+/* Returns the size of a 32-bit unsigned varint (1 to 5 bytes); this is only the initial buffer capacity. */
 static int s_iot_st_get_varint_size(uint32_t value, size_t *encode_size) {
     if (value < AWS_IOT_ST_MAXIMUM_1_BYTE_VARINT_VALUE) {
         *encode_size = 1;
