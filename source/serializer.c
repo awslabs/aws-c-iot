@@ -163,7 +163,7 @@ static int s_iot_st_compute_message_length(
     if (message->stream_id != 0) {
         /*
          * 1 byte stream_id key
-         * 1-5 byte stream_id varint
+         * 1-5 byte stream_id varint, 10 bytes if negative
          */
         size_t stream_id_length = 0;
 
@@ -386,21 +386,31 @@ static int s_iot_st_decode_varint_uint32_t(struct aws_byte_cursor *cursor, uint3
     // Continue while the first bit is one
     // 0x80 == b10000000
     uint32_t castPtrValue;
-    while ((*cursor->ptr & 0x80)) {
+    while (cursor->len > 0 && (*cursor->ptr & 0x80)) {
+        // A varint is at most 10 bytes
+        AWS_RETURN_ERROR_IF2(bits < 63, AWS_ERROR_IOTDEVICE_SECURE_TUNNELING_DECODE_FAILURE);
         castPtrValue = *cursor->ptr;
         // Zero out the first bit
         // 0x7F == b01111111
-        *result += ((castPtrValue & 0x7F) << bits);
+        // Keep only the low 32 bits
+        if (bits < 32) {
+            *result += ((castPtrValue & 0x7F) << bits);
+        }
         AWS_RETURN_ERROR_IF2(
             aws_byte_cursor_advance(cursor, 1).ptr != NULL, AWS_ERROR_IOTDEVICE_SECURE_TUNNELING_DECODE_FAILURE);
         bits += 7;
     }
+    // Fail if the varint is cut off
+    AWS_RETURN_ERROR_IF2(cursor->len > 0, AWS_ERROR_IOTDEVICE_SECURE_TUNNELING_DECODE_FAILURE);
     castPtrValue = *cursor->ptr;
     AWS_RETURN_ERROR_IF2(
         aws_byte_cursor_advance(cursor, 1).ptr != NULL, AWS_ERROR_IOTDEVICE_SECURE_TUNNELING_DECODE_FAILURE);
     // Zero out the first bit
     // 0x7F == b01111111
-    *result += ((castPtrValue & 0x7F) << bits);
+    // Keep only the low 32 bits
+    if (bits < 32) {
+        *result += ((castPtrValue & 0x7F) << bits);
+    }
     return AWS_OP_SUCCESS;
 }
 
