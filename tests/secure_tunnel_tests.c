@@ -2888,3 +2888,99 @@ static int s_secure_tunneling_send_v3_connection_start_message_test_fn(struct aw
 AWS_TEST_CASE(
     secure_tunneling_send_v3_connection_start_message_test,
     s_secure_tunneling_send_v3_connection_start_message_test_fn)
+
+static struct aws_secure_tunnel_message_view s_round_trip_received_view;
+static struct aws_byte_cursor s_round_trip_received_payload;
+static int s_round_trip_received_count;
+
+static void s_round_trip_on_message_received(
+    struct aws_secure_tunnel *secure_tunnel,
+    struct aws_secure_tunnel_message_view *message_view) {
+    (void)secure_tunnel;
+    s_round_trip_received_view = *message_view;
+    /* message_view->payload points at a cursor on the deserializer's stack; copy the cursor itself. */
+    AWS_ZERO_STRUCT(s_round_trip_received_payload);
+    if (message_view->payload != NULL) {
+        s_round_trip_received_payload = *message_view->payload;
+    }
+    s_round_trip_received_view.payload = NULL;
+    ++s_round_trip_received_count;
+}
+
+static int s_secure_tunneling_serializer_round_trip_ids(
+    struct aws_allocator *allocator,
+    int32_t stream_id,
+    uint32_t connection_id) {
+    struct aws_byte_cursor payload_cur = aws_byte_cursor_from_c_str("payload");
+    struct aws_secure_tunnel_message_view message_view = {
+        .type = AWS_SECURE_TUNNEL_MT_DATA,
+        .stream_id = stream_id,
+        .connection_id = connection_id,
+        .payload = &payload_cur,
+    };
+
+    struct aws_byte_buf buffer;
+    ASSERT_SUCCESS(aws_iot_st_msg_serialize_from_view(&buffer, allocator, &message_view));
+
+    AWS_ZERO_STRUCT(s_round_trip_received_view);
+    s_round_trip_received_count = 0;
+    struct aws_byte_cursor cursor = aws_byte_cursor_from_buf(&buffer);
+    ASSERT_SUCCESS(aws_secure_tunnel_deserialize_message_from_cursor(NULL, &cursor, s_round_trip_on_message_received));
+
+    ASSERT_INT_EQUALS(1, s_round_trip_received_count);
+    ASSERT_INT_EQUALS(AWS_SECURE_TUNNEL_MT_DATA, s_round_trip_received_view.type);
+    ASSERT_INT_EQUALS(stream_id, s_round_trip_received_view.stream_id);
+    ASSERT_UINT_EQUALS(connection_id, s_round_trip_received_view.connection_id);
+    ASSERT_BIN_ARRAYS_EQUALS(
+        payload_cur.ptr, payload_cur.len, s_round_trip_received_payload.ptr, s_round_trip_received_payload.len);
+
+    aws_byte_buf_clean_up(&buffer);
+    return AWS_OP_SUCCESS;
+}
+
+/*
+ * Stream ids at or above 2^28 and connection ids above INT32_MAX need 5-byte varints. Sources such as the AWS IoT
+ * console's browser-based SSH pick stream ids in that range, so they must serialize and deserialize unchanged.
+ */
+static int s_secure_tunneling_serializer_large_ids_test_fn(struct aws_allocator *allocator, void *ctx) {
+    (void)ctx;
+    aws_iotdevice_library_init(allocator);
+
+    const int32_t stream_ids[] = {1, 127, 128, 268435455, 268435456, 1921446846, INT32_MAX, -1, INT32_MIN};
+    const uint32_t connection_ids[] = {1, 268435456, (uint32_t)INT32_MAX, 2147483648u, 3000000000u, UINT32_MAX};
+
+    for (size_t i = 0; i < AWS_ARRAY_SIZE(stream_ids); ++i) {
+        for (size_t j = 0; j < AWS_ARRAY_SIZE(connection_ids); ++j) {
+            ASSERT_SUCCESS(s_secure_tunneling_serializer_round_trip_ids(allocator, stream_ids[i], connection_ids[j]));
+        }
+    }
+
+    aws_iotdevice_library_clean_up();
+    return AWS_OP_SUCCESS;
+}
+
+AWS_TEST_CASE(secure_tunneling_serializer_large_ids_test, s_secure_tunneling_serializer_large_ids_test_fn)
+
+/* Truncated and over-long varints must fail to decode. */
+static int s_secure_tunneling_deserializer_bad_varint_test_fn(struct aws_allocator *allocator, void *ctx) {
+    (void)ctx;
+    aws_iotdevice_library_init(allocator);
+
+    /* Field 1 tag, then a continuation byte with nothing after it. */
+    const uint8_t truncated[] = {0x08, 0x80};
+    /* Field 1 tag, then an 11-byte varint. */
+    const uint8_t too_long[] = {0x08, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01};
+
+    s_round_trip_received_count = 0;
+    struct aws_byte_cursor cursor = aws_byte_cursor_from_array(truncated, sizeof(truncated));
+    ASSERT_FAILS(aws_secure_tunnel_deserialize_message_from_cursor(NULL, &cursor, s_round_trip_on_message_received));
+
+    cursor = aws_byte_cursor_from_array(too_long, sizeof(too_long));
+    ASSERT_FAILS(aws_secure_tunnel_deserialize_message_from_cursor(NULL, &cursor, s_round_trip_on_message_received));
+    ASSERT_INT_EQUALS(0, s_round_trip_received_count);
+
+    aws_iotdevice_library_clean_up();
+    return AWS_OP_SUCCESS;
+}
+
+AWS_TEST_CASE(secure_tunneling_deserializer_bad_varint_test, s_secure_tunneling_deserializer_bad_varint_test_fn)
